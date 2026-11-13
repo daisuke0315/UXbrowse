@@ -1,5 +1,7 @@
 # ViewSync Builder
 
+現在の独立作業フォルダは[GitHub/ViewSyncBuilder](/Users/daisuketanii/Documents/GitHub/ViewSyncBuilder/README.md)です。新しい開発・テストはそちらの`code/`と`data/`で行います。このUXbrowse内のコードと過去の研究結果は、検証履歴として保持しています。
+
 CT-GCP拘束型フォトグラメトリ生成用の独立したローカルWebアプリケーション。
 既存のViewSyncビューア・MacARの地図・3DGS/実写方式は変更しない。
 
