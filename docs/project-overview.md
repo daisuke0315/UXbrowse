@@ -17,7 +17,7 @@
 
 ## 現在できること
 
-- DICOM／MHA、GLB／OBJのローカル読み込み
+- DICOM／MHA、GLB／OBJ／3DGS（PLY・SPLAT・SPZ）のローカル読み込み
 - 視線連動、Axial、Coronal、SagittalのMPR表示
 - モデルとMPRの重畳、前景透過、CT値しきい値透過
 - みかん・バナナの公開デモ表示
@@ -28,7 +28,7 @@
 以下はブラウザビューア本体の範囲です。別アプリとして開発する[ViewSync Builder](../ViewSyncBuilder/README.md)では、未知姿勢SfM・CT-GCP拘束BAとCPU MVSによるDense・メッシュ・写真テクスチャ生成を扱います。Builderの進捗・制約はその資料を参照してください。
 
 - CTと3Dモデルの位置合わせ処理
-- 外観モデルの生成やGaussian Splattingの直接表示
+- 外観モデルの生成（Gaussian Splattingの生成もBuilder側で扱う。生成済みGSの直接表示は本体で対応）
 - PACS、DICOMweb、患者情報、権限、監査ログの管理
 - 診断・治療判断を目的とした機能
 
@@ -40,3 +40,9 @@
 - 実患者データを扱う場合は、所属機関の倫理・個人情報・情報セキュリティ規程に従う必要があります。
 
 詳細は[研究・開発状況](research-status.md)を参照してください。
+
+
+## Builder出力フォルダ（2026-11-14・現行仕様）
+ファイルメニュー「DICOM / Builder出力フォルダ」でViewSync Builderの一式フォルダを選択できる。viewsync-bundle.jsonを検証し、ct.mhaと選択モデルを連続して開く。元DICOMはDICOM/に保持する。CTは選択モデル範囲へ1 voxelの余白付きで自動切り出しされる。画素値・spacing・方向を保持し、原点だけを元gridの切り出し位置へ移すため、モデルとDICOM LPS/mmで一致する。manifestのct.metadataは切り出し後、ct.source_metadataは実行時CT原本の情報、ct.cropは元gridでの切り出し範囲を表す。補間位置は切り出し後indexと元indexを記録し、実行時QCを同梱する。DICOM/は全シリーズの原本保管用で、表示には切り出し済みct.mhaを使う。3DGS PLY、Sparse/Dense点群PLY、メッシュPLY、テクスチャGLBを種類別に読み分ける。座標はすべてDICOM LPS/mm。手動の軸反転・移動・倍率は一式を開く際にリセットする。フォルダ内の相対参照だけを許可し、未対応schema、欠落ファイル、不正座標は読み込み前に拒否する。従来のDICOMフォルダ読込は継続する。
+
+通常のBuilder GLBはY-up/mだが、一式出力のGLBには逆変換の親ノードが追加されLPS/mmになる。形状・テクスチャ・GS属性は再生成しない。Sparse/DenseのPLYは一式読込経由で点群として扱い、手動GSファイル入力は3DGS専用のまま。出力・読込の成功は精度保証ではなく、GS幾何精度や独立TRE未検証は未検証として扱う。

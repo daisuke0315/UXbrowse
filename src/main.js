@@ -1,3 +1,5 @@
+import {resolveBuilderBundle,validateBundleVolume} from "./ViewSyncBundle.js";
+import { DEMO_DATASETS } from "./DemoDatasets.js";
 import { DicomLoader } from "./DicomLoader.js";
 import { MhaLoader } from "./MhaLoader.js";
 import { VolumeBuilder } from "./VolumeBuilder.js";
@@ -6,8 +8,8 @@ import { MprRenderer } from "./MprRenderer.js?v=performance-pass-1";
 import { ValidationLogger } from "./ValidationLogger.js";
 import { formatVector } from "./math3d.js";
 import { volumeCenter } from "./VolumeGeometry.js";
-import { viewerConfig } from "./config/viewerConfig.js?v=interaction-defaults-1";
-import { ThreeSceneManager } from "./three/ThreeSceneManager.js?v=locked-foreground-side-1";
+import { viewerConfig, getDefaultMprUvFlip } from "./config/viewerConfig.js?v=gs-v-flip-1";
+import { ThreeSceneManager } from "./three/ThreeSceneManager.js?v=gs-mpr-pixels-20261114";
 import { ThreeCameraController } from "./three/ThreeCameraController.js";
 import { ThreeDicomCoordinateMapper } from "./three/ThreeDicomCoordinateMapper.js";
 import { DynamicMprController, constrainDicomInputToPlane } from "./three/DynamicMprController.js?v=fixed-mpr-plane-2";
@@ -28,54 +30,11 @@ const MPR_THRESHOLD_MAX = 500;
 const WINDOW_LEVEL_MIN = -2000;
 const WINDOW_LEVEL_MAX = 3000;
 const WINDOW_WIDTH_MAX = 5000;
-const DEMO_DATASETS = Object.freeze({
-  mikan: {
-    id: "mikan",
-    name: "みかん",
-    mprDistance: 300,
-    modelFileName: "mikan.glb",
-    volumeFileName: "mikan-volume.mha",
-    glbUrl: "./data/mikan/mikan.glb?v=1",
-    mhaUrl: "./data/mikan/volume_preprocessed.mha.gz?v=model-bounds-2",
-    mhaFallbackUrl: "./data/mikan/volume_preprocessed.model-bounds.mha?v=model-bounds-1",
-  },
-  banana: {
-    id: "banana",
-    name: "バナナ",
-    mprDistance: 300,
-    modelFileName: "banana.glb",
-    volumeFileName: "banana-volume.mha",
-    glbUrl: "./data/banana/banana.glb?v=1",
-    mhaUrl: "./data/banana/volume_preprocessed.mha.gz?v=model-bounds-1",
-    mhaFallbackUrl: "./data/banana/volume_preprocessed.model-bounds.mha?v=model-bounds-1",
-  },
-  all: {
-    id: "all",
-    name: "all",
-    mprDistance: 300,
-    modelFileName: "all.glb",
-    volumeFileName: "all-volume.mha",
-    glbUrl: "./data/all/all.glb?v=1",
-    mhaUrl: "./data/all/volume_preprocessed.model-bounds.mha?v=model-bounds-1",
-    mhaCompressed: false,
-  },
-  "260911": {
-    id: "260911",
-    name: "260911",
-    mprDistance: 300,
-    modelFileName: "260108-3.glb",
-    volumeFileName: "260911-volume.mha",
-    glbUrl: "./data/260911/260108-3.glb?v=1",
-    mhaUrl: "./data/260911/volume_preprocessed.model-bounds.mha.gz?v=1",
-    mhaFallbackUrl: "./data/260911/volume_preprocessed.model-bounds.mha?v=1",
-  },
-});
 const launchContext = resolveViewSyncLaunchContext(window.location.search, DEMO_DATASETS, "mikan");
 const STARTUP_DEMO = launchContext.dataset;
 // MPRキャンバスは読影用の正表示を維持し、Three.js重畳面で生じる
 // CanvasTexture／裏面表示のU/V差だけをtexture座標で補正する。
-// The PiP monitor previews the actual overlay texture; only V is flipped by default.
-const DEFAULT_MPR_UV_FLIP = [1, -1];
+// Overlay texture orientation is selected for the loaded model; CT coordinates stay unchanged.
 
 const state = {
   volume: null,
@@ -88,7 +47,7 @@ const state = {
   threeReady: false,
   dynamicInfo: null,
   volumeAxisFlip: [1, 1, 1],
-  mprUvFlip: [...DEFAULT_MPR_UV_FLIP],
+  mprUvFlip: getDefaultMprUvFlip(),
   observationLocked: false,
   startupDemoToken: 0,
   startupDemoLoading: false,
@@ -109,10 +68,12 @@ const els = {
   folderInput: document.querySelector("#folderInput"),
   mhaInput: document.querySelector("#mhaInput"),
   glbInput: document.querySelector("#glbInput"),
+  gsInput: document.querySelector("#gsInput"),
   mikanDemoBtn: document.querySelector("#mikanDemoBtn"),
   bananaDemoBtn: document.querySelector("#bananaDemoBtn"),
   allDemoBtn: document.querySelector("#allDemoBtn"),
   dataset260911DemoBtn: document.querySelector("#dataset260911DemoBtn"),
+  gsDemoBtn: document.querySelector("#gsDemoBtn"),
   demoVolumeBtn: document.querySelector("#demoVolumeBtn"),
   statusText: document.querySelector("#statusText"),
   fileMenu: document.querySelector(".file-menu"),
@@ -200,13 +161,15 @@ logger.subscribe(() => {
 });
 
 els.fileInput.addEventListener("change", () => runManualFromFileMenu(() => handleFiles(els.fileInput.files)));
-els.folderInput.addEventListener("change", () => runManualFromFileMenu(() => handleFiles(els.folderInput.files)));
+els.folderInput.addEventListener("change", () => runManualFromFileMenu(() => handleFolder(els.folderInput.files)));
 els.mhaInput.addEventListener("change", () => runManualFromFileMenu(() => handleMhaFile(els.mhaInput.files?.[0])));
 els.glbInput.addEventListener("change", () => runManualFromFileMenu(() => handleGlbFile(els.glbInput.files?.[0])));
+els.gsInput.addEventListener("change", () => runManualFromFileMenu(() => handleGaussianFile(els.gsInput.files?.[0])));
 els.mikanDemoBtn.addEventListener("click", () => loadDemoFromToolbar(DEMO_DATASETS.mikan));
 els.bananaDemoBtn.addEventListener("click", () => loadDemoFromToolbar(DEMO_DATASETS.banana));
 els.allDemoBtn?.addEventListener("click", () => loadDemoFromToolbar(DEMO_DATASETS.all));
 els.dataset260911DemoBtn.addEventListener("click", () => loadDemoFromToolbar(DEMO_DATASETS["260911"]));
+els.gsDemoBtn.addEventListener("click", () => loadDemoFromToolbar(DEMO_DATASETS.gs));
 els.demoVolumeBtn.addEventListener("click", () => runManualFromFileMenu(loadDemoVolume));
 document.addEventListener("pointerdown", (event) => {
   if (els.fileMenu.open && !els.fileMenu.contains(event.target)) {
@@ -311,6 +274,7 @@ function setActiveDemoButton(demoId) {
     ["banana", els.bananaDemoBtn],
     ["all", els.allDemoBtn],
     ["260911", els.dataset260911DemoBtn],
+    ["gs", els.gsDemoBtn],
   ]) {
     if (!button) continue;
     button.classList.toggle("is-active", id === demoId);
@@ -382,6 +346,7 @@ function toggleObservationLock() {
   els.bananaDemoBtn.disabled = locking;
   if (els.allDemoBtn) els.allDemoBtn.disabled = locking;
   els.dataset260911DemoBtn.disabled = locking;
+  els.gsDemoBtn.disabled = locking;
   setContainerControlsLocked(els.controlsPane, locking);
   els.observationLockBtn.setAttribute("aria-pressed", String(locking));
   els.observationLockBtn.setAttribute("aria-label", locking ? "観察モードを解除" : "現在の状態をロック");
@@ -430,6 +395,40 @@ function toggleMprPaneExpanded() {
   els.mprCollapseBtn.setAttribute("aria-label", "MPRを最小化");
   els.mprExpandBtn.setAttribute("aria-pressed", String(expanded));
   els.mprExpandBtn.textContent = expanded ? "縮小" : "拡大";
+}
+
+async function handleFolder(fileList) {
+  try {
+    const bundle=await resolveBuilderBundle(fileList);
+    if (!bundle) return await handleFiles(fileList);
+    await loadBuilderBundle(bundle);
+  } catch (error) {
+    logger.error('Builder一式の読込失敗',{message:error.message});els.statusText.textContent=`一式の読込失敗: ${error.message}`;
+  } finally { els.folderInput.value=''; }
+}
+
+async function loadBuilderBundle(bundle, isCurrent = () => true) {
+    if (!state.threeReady || !state.threeScene) throw new Error("3D表示の準備が終わってから開いてください");
+    els.statusText.textContent='Builder一式：CTを読込中…';
+    const volume=await mhaLoader.loadFile(bundle.ct);
+    if (!isCurrent()) return;
+    validateBundleVolume(bundle,volume);
+    volume.metadata.coordinateWarning="Builder一式のDICOM LPS / mm座標とCT affineの一致を確認済み。幾何精度はmodel-info.jsonのQCを参照。";
+    if(bundle.manifest.ct.metadata.series_uid)volume.metadata.seriesInstanceUid=bundle.manifest.ct.metadata.series_uid;
+    state.volumeAxisFlip=[1,1,1];updateAxisFlipButtons();
+    els.objScale.value='1';
+    for (const field of [els.objPosX,els.objPosY,els.objPosZ,els.objRotX,els.objRotY,els.objRotZ]) field.value='0';
+    state.volume=volume;state.result=null;installVolumeDefaults(volume);configureThreeForVolume(volume);updateSeriesInfo();
+    els.statusText.textContent='Builder一式：モデルを読込中…';
+    const kind=bundle.manifest.model.kind,options=getObjOptions();
+    if (kind==='gaussian') await state.threeScene.loadGaussianFile(bundle.model,options);
+    else if (kind==='texture') await state.threeScene.loadGlbFile(bundle.model,options);
+    else await state.threeScene.loadBuilderPlyFile(bundle.model,kind,options);
+    if (!isCurrent()) return;
+    applyModelMprVDefault();
+    state.threeScene.focusObjModelAtDistance(readFloat(els.objMprDistance,DEFAULT_MPR_DISTANCE),{useModelBounds:true});
+    requestObjectLinkedMpr('builder-bundle');writeDiagnostics();
+    els.statusText.textContent=`Builder一式 読込完了：${kind} ＋ CT（DICOM LPS / mm）`;
 }
 
 async function handleFiles(fileList) {
@@ -482,6 +481,26 @@ async function handleMhaFile(file) {
   }
 }
 
+async function handleGaussianFile(file) {
+  if (!file || !state.threeReady || !state.threeScene) return;
+  try {
+    els.statusText.textContent = `${file.name} を3DGSとして読込中...`;
+    const summary = await state.threeScene.loadGaussianFile(file, getObjOptions());
+    applyModelMprVDefault();
+    clearDemoPhantomForModel();
+    const distance=state.volume ? readFloat(els.objMprDistance, DEFAULT_MPR_DISTANCE) : Math.max(1,Math.hypot(...summary.size));
+    state.threeScene.focusObjModelAtDistance(distance);
+    els.statusText.textContent = `3DGS読込完了: ${file.name} (${summary.splats.toLocaleString()} splats)`;
+    requestObjectLinkedMpr("gs-file");
+    writeDiagnostics();
+  } catch (error) {
+    logger.error("3DGS読込失敗", {fileName:file.name,message:error.message});
+    els.statusText.textContent = `3DGS読込失敗: ${error.message}`;
+  } finally {
+    els.gsInput.value = "";
+  }
+}
+
 async function handleGlbFile(file) {
   if (!file) return;
   if (!state.threeReady || !state.threeScene) {
@@ -492,6 +511,7 @@ async function handleGlbFile(file) {
     els.statusText.textContent = `${file.name} を読込中...`;
     // GLBの色・texture・alpha設定を引き継ぎ、外観参照向けのUnlit materialへ変換する。
     await state.threeScene.loadGlbFile(file, getObjOptions());
+    applyModelMprVDefault();
     clearDemoPhantomForModel();
     els.statusText.textContent = `GLB読込完了: ${file.name}`;
     requestObjectLinkedMpr("glb-file");
@@ -567,7 +587,12 @@ function toggleMprUvFlip(axis) {
 }
 
 function resetMprUvFlip() {
-  state.mprUvFlip = [...DEFAULT_MPR_UV_FLIP];
+  state.mprUvFlip = getDefaultMprUvFlip(state.threeScene?.getObjSummary()?.sourceFormat);
+  applyMprUvFlip();
+}
+
+function applyModelMprVDefault() {
+  state.mprUvFlip[1] = getDefaultMprUvFlip(state.threeScene?.getObjSummary()?.sourceFormat)[1];
   applyMprUvFlip();
 }
 
@@ -787,12 +812,27 @@ async function loadBundledDemo(demo, { startup = false } = {}) {
   const startedAt = performance.now();
   try {
     setMprDistanceValue(demo.mprDistance);
+    if (demo.bundleUrl) {
+      updateStartupLoading(demo, "ct", "GSとCTの一式を読み込んでいます...");
+      const base = new URL(".", new URL(demo.bundleUrl, window.location.href));
+      const names = ["viewsync-bundle.json", "model.ply", "ct.mha"];
+      const files = await Promise.all(names.map(async (name) => new File([await fetchArrayBuffer(new URL(name, base))], name)));
+      if (token !== state.startupDemoToken) return;
+      const bundle = await resolveBuilderBundle(files);
+      await loadBuilderBundle(bundle, () => token === state.startupDemoToken);
+      if (token !== state.startupDemoToken) return;
+      setActiveDemoButton(demo.id);
+      els.statusText.textContent = `${demo.name}デモ読込完了：3DGS ＋ CT（DICOM LPS / mm）`;
+      logger.info("デモデータを読み込みました", { demo: demo.id, bundle: demo.bundleUrl, ms: Math.round(performance.now() - startedAt) });
+      return;
+    }
     updateStartupLoading(demo, "model", "3Dモデルを読み込んでいます...");
     els.statusText.textContent = `${demo.name}デモのモデルを読込中...`;
     const glbBuffer = await fetchArrayBuffer(demo.glbUrl);
     if (token !== state.startupDemoToken) return;
     await state.threeScene.loadGlbArrayBuffer(glbBuffer, demo.modelFileName, getObjOptions());
     if (token !== state.startupDemoToken) return;
+    applyModelMprVDefault();
 
     // 先にモデルの描画機会を作り、その後に大容量CTを読み込む。
     await new Promise((resolve) => requestAnimationFrame(resolve));

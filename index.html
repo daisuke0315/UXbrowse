@@ -4,6 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>ViewSync</title>
+    <script type="importmap">{"imports":{"three":"./vendor/three/three.module.js","three/addons/":"./vendor/three/addons/"}}</script>
     <link rel="stylesheet" href="./src/styles.css?v=header-loading-logo-1">
   </head>
   <body>
@@ -52,7 +53,8 @@
           <div class="demo-quick-switch" aria-label="デモデータ切替">
             <button id="mikanDemoBtn" type="button" title="みかんデモを読み込む">みかん</button>
             <button id="bananaDemoBtn" type="button" title="バナナデモを読み込む">バナナ</button>
-            <button id="dataset260911DemoBtn" type="button" title="260911データを読み込む">260911</button>
+            <button id="dataset260911DemoBtn" type="button" title="既存のメッシュとCTを読み込む">MESH</button>
+            <button id="gsDemoBtn" type="button" title="ローカルのBuilder出力GSとCTを読み込む">GS</button>
           </div>
         </div>
         <div class="viewer-pane">
@@ -105,7 +107,7 @@
                 </div>
                 <div class="file-category-buttons">
                   <label class="file-button">
-                    DICOMフォルダ
+                    DICOM / Builder出力フォルダ
                     <input id="folderInput" type="file" multiple webkitdirectory>
                   </label>
                   <label class="file-button">
@@ -133,7 +135,12 @@
                     GLBモデル
                     <input id="glbInput" type="file" accept=".glb,model/gltf-binary">
                   </label>
+                  <label class="file-button">
+                    3DGSモデル
+                    <input id="gsInput" type="file" accept=".ply,.splat,.spz">
+                  </label>
                 </div>
+                <small>3DGS：Builderのsplat.ply / SPLAT / SPZ。CTと同じ座標・単位のモデルを選択</small>
               </section>
             </div>
           </details>
@@ -378,6 +385,6 @@
       <pre id="diagnosticsOutput" hidden></pre>
     </main>
 
-    <script type="module" src="./src/main.js?v=dataset-260911-1"></script>
+    <script type="module" src="./src/main.js?v=gs-mpr-pixels-20261114"></script>
   </body>
 </html>

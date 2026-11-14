@@ -2,6 +2,7 @@ import { volumeCenter, volumeDisplaySpan, volumeVoxelCenterSpan } from "../Volum
 import { ModelVisibilityShaderController } from "./ModelVisibilityShaderController.js?v=locked-foreground-side-1";
 import { MprPlaneOverlay } from "./MprPlaneOverlay.js?v=overlay-preview-2";
 import { WeightedBlendedOitRenderer } from "./WeightedBlendedOitRenderer.js?v=locked-foreground-side-1";
+import { GaussianModel } from "./GaussianModel.js?v=gs-mpr-pixels-20261114";
 
 export class ThreeSceneManager {
   constructor(container, config, logger) {
@@ -17,6 +18,7 @@ export class ThreeSceneManager {
     this.inertiaFramesRemaining = 0;
     this.currentPixelRatio = 1;
     this.foregroundSideSign = 0;
+    this.modelLoadVersion = 0;
     this.foregroundOptions = {
       enabled: false,
       frontAlpha: 0.15,
@@ -35,6 +37,8 @@ export class ThreeSceneManager {
     const { GLTFLoader } = await import("../../vendor/three/GLTFLoader.js");
     this.OBJLoader = OBJLoader;
     this.GLTFLoader = GLTFLoader;
+    const { PLYLoader } = await import("../../vendor/three/PLYLoader.js");
+    this.PLYLoader = PLYLoader;
     const THREE = this.THREE;
 
     this.scene = new THREE.Scene();
@@ -47,7 +51,7 @@ export class ThreeSceneManager {
       antialias: true,
       alpha: false,
       // EXT_clip_control対応環境では通常Zより高精度。未対応時はThree.jsが通常Zへ戻す。
-      reversedDepthBuffer: true,
+      reversedDepthBuffer: this.config.reversedDepthBuffer !== false,
     });
     this.idlePixelRatio = Math.min(window.devicePixelRatio || 1, this.config.maxPixelRatio ?? 2);
     this.interactivePixelRatio = Math.min(this.idlePixelRatio, this.config.interactivePixelRatio ?? 1);
@@ -212,6 +216,7 @@ export class ThreeSceneManager {
   }
 
   loadObjText(text, fileName = "model.obj", options = {}) {
+    this.modelLoadVersion += 1;
     if (!this.initialized) throw new Error("Three.js is not initialized");
     const THREE = this.THREE;
     const start = performance.now();
@@ -235,6 +240,24 @@ export class ThreeSceneManager {
     return summary;
   }
 
+  async loadBuilderPlyFile(file, kind, options = {}) {
+    if (!this.initialized) throw new Error("Three.js is not initialized");
+    if (!["mesh", "dense", "sparse"].includes(kind)) throw new Error("Invalid PLY model kind");
+    const version=++this.modelLoadVersion;
+    const geometry=new this.PLYLoader().parse(await file.arrayBuffer());
+    if (version!==this.modelLoadVersion) { geometry.dispose(); throw new Error("別のモデルが選択されました"); }
+    if (!geometry.attributes.position?.count || (kind==='mesh' && !geometry.index?.count)) { geometry.dispose(); throw new Error("PLYの形状がありません"); }
+    const THREE=this.THREE, colors=!!geometry.attributes.color;
+    const material=kind==='mesh'
+      ? new THREE.MeshBasicMaterial({color:colors?0xffffff:0xf4a261,vertexColors:colors,side:THREE.DoubleSide})
+      : new THREE.PointsMaterial({color:colors?0xffffff:0xf4a261,vertexColors:colors,size:1,sizeAttenuation:false});
+    const object=kind==='mesh'?new THREE.Mesh(geometry,material):new THREE.Points(geometry,material);
+    object.name=file.name;object.userData.sourceFormat='PLY';object.userData.fileName=file.name;
+    material.userData.viewSyncBaseDepthWrite=true;material.userData.viewSyncBaseTransparent=false;
+    this.replaceModel(object,options);this.requestRender();
+    return this.summarizeObject(object);
+  }
+
   async loadGlbFile(file, options = {}) {
     if (!this.initialized) throw new Error("Three.js is not initialized");
     const arrayBuffer = await file.arrayBuffer();
@@ -254,6 +277,7 @@ export class ThreeSceneManager {
 
   loadGlbArrayBuffer(arrayBuffer, fileName = "model.glb", options = {}, { resourceFiles = [], modelFile = null } = {}) {
     if (!this.initialized) throw new Error("Three.js is not initialized");
+    const loadVersion = ++this.modelLoadVersion;
     const start = performance.now();
     const objectUrls = [];
     const resolvedResources = new Set();
@@ -280,6 +304,14 @@ export class ThreeSceneManager {
           const object = gltf.scene || gltf.scenes?.[0];
           if (!object) {
             reject(new Error("GLB内にsceneがありません"));
+            return;
+          }
+          if (loadVersion !== this.modelLoadVersion) {
+            object.traverse(child => {
+              child.geometry?.dispose();
+              for (const material of asMaterialArray(child.material ?? [])) material.dispose();
+            });
+            reject(new Error("別のモデルが選択されたため読込を中止しました"));
             return;
           }
           this.prepareLoadedModel(object, {
@@ -317,6 +349,7 @@ export class ThreeSceneManager {
   async applyTextureFile(file) {
     if (!this.initialized) throw new Error("Three.js is not initialized");
     if (!this.objModel) throw new Error("先にOBJまたはGLBモデルを読み込んでください");
+    if (this.gaussianModel) throw new Error("3DGSは学習済みの色を使うため、画像テクスチャの貼付けはできません");
     const url = URL.createObjectURL(file);
     try {
       const texture = await this.loadTextureUrl(url);
@@ -411,12 +444,39 @@ export class ThreeSceneManager {
     for (const material of unlitMaterials.keys()) material.dispose?.();
   }
 
-  replaceModel(object, options) {
+  async loadGaussianFile(file, options = {}) {
+    if (!this.initialized) throw new Error("Three.js is not initialized");
+    const version=++this.modelLoadVersion;
+    const model=await GaussianModel.load(this.THREE,await file.arrayBuffer(),file.name);
+    if (version!==this.modelLoadVersion) {
+      model.dispose();
+      throw new Error("別のモデルが選択されたため読込を中止しました");
+    }
+    let spark;
+    try {
+      spark=new model.spark.SparkRenderer({renderer:this.renderer,accumExtSplats:true,onDirty:()=>this.requestRender()});
+      model.attachVisibility(spark);
+    } catch (error) { spark?.dispose(); model.dispose(); throw error; }
+    // Splats are depth-tested against the CT plane and blended on top of its color.
+    // This vendored r185 reverses the entire render list (including renderOrder) for Reverse-Z.
+    spark.renderOrder=this.renderer.capabilities.reversedDepthBuffer ? 0 : 4;
+    this.replaceModel(model.object,options,model);
+    this.sparkRenderer=spark;
+    this.scene.add(spark);
+    this.updateGaussianPlaneDepth();
+    this.requestRender();
+    const summary=this.summarizeObject(model.object);
+    this.logger.info("3DGSモデルを読み込みました",summary);
+    return summary;
+  }
+
+  replaceModel(object, options, gaussianModel = null) {
     if (this.objModel) this.clearObjModel();
+    this.gaussianModel=gaussianModel;
     this.objModel = object;
     this.scene.add(object);
     this.applyObjTransform(options);
-    this.modelVisibility.applyToObject(this.objModel, this.foregroundOptions);
+    if (!gaussianModel) this.modelVisibility.applyToObject(this.objModel, this.foregroundOptions);
   }
 
   applyObjTransform({ centerToTarget = false, scale = 1, opacity = 1, position = [0, 0, 0], rotation = [0, 0, 0], controlPosition = position, controlRotation = rotation, controlAxisFlip = [1, 1, 1] } = {}) {
@@ -436,7 +496,7 @@ export class ThreeSceneManager {
     this.objModel.rotation.set(degToRad(rotation[0] || 0), degToRad(rotation[1] || 0), degToRad(rotation[2] || 0));
     this.objModel.position.set(0, 0, 0);
     this.objModel.updateMatrixWorld(true);
-    const box = new THREE.Box3().setFromObject(this.objModel);
+    const box = this.getObjectBounds(this.objModel);
     const center = new THREE.Vector3();
     box.getCenter(center);
     if (centerToTarget) {
@@ -445,8 +505,9 @@ export class ThreeSceneManager {
       this.objModel.position.copy(this.controls.target).sub(center);
     }
     this.objModel.position.add(new THREE.Vector3(position[0] || 0, position[1] || 0, position[2] || 0));
+    if (this.gaussianModel) this.gaussianModel.mesh.opacity=opacity;
     this.objModel.traverse((child) => {
-      if (child.isMesh && child.material) {
+      if ((child.isMesh || child.isPoints) && child.material) {
         for (const material of asMaterialArray(child.material)) {
           material.opacity = opacity;
           const useHashedForeground = this.foregroundOptions?.enabled === true
@@ -474,7 +535,7 @@ export class ThreeSceneManager {
     const THREE = this.THREE;
     this.objModel.updateMatrixWorld(true);
     this.camera.updateMatrixWorld();
-    const box = new THREE.Box3().setFromObject(this.objModel);
+    const box = this.getObjectBounds(this.objModel);
     const modelCenter = new THREE.Vector3();
     const eye = new THREE.Vector3();
     const target = new THREE.Vector3();
@@ -500,10 +561,12 @@ export class ThreeSceneManager {
     };
   }
 
-  focusObjModelAtDistance(distance = 600) {
+  focusObjModelAtDistance(distance = 600, { useModelBounds = false } = {}) {
     if (!this.objModel || !this.camera || !this.controls) return null;
     this.objModel.updateMatrixWorld(true);
-    const box = new this.THREE.Box3().setFromObject(this.objModel);
+    const focusObject=!useModelBounds && this.gaussianModel && this.box ? this.box : this.objModel;
+    focusObject.updateMatrixWorld(true);
+    const box = this.getObjectBounds(focusObject);
     if (box.isEmpty()) return null;
     const center = new this.THREE.Vector3();
     const cameraDirection = new this.THREE.Vector3();
@@ -525,6 +588,14 @@ export class ThreeSceneManager {
     const sourceFormat = this.objModel.userData.sourceFormat || "3D";
     this.scene.remove(this.objModel);
     this.modelVisibility.restore();
+    this.gaussianModel?.dispose();
+    this.gaussianModel=null;
+    if (this.sparkRenderer) {
+      this.scene.remove(this.sparkRenderer);
+      this.sparkRenderer.dispose();
+      this.sparkRenderer=null;
+    }
+    this.updateGaussianPlaneDepth();
     this.objModel.traverse((child) => {
       if (child.geometry) child.geometry.dispose();
       if (child.material) {
@@ -559,6 +630,7 @@ export class ThreeSceneManager {
       transparentThreshold: options.transparentThreshold,
     });
     if (planeInfo) {
+      this.updateGaussianPlaneDepth();
       this.modelVisibility.updatePlane({
         centerThree: planeInfo.centerThree,
         uThree: planeInfo.uThree,
@@ -580,6 +652,17 @@ export class ThreeSceneManager {
     return this.mprPlaneOverlay?.getPlaneInfo?.() ?? null;
   }
 
+  updateGaussianPlaneDepth() {
+    const material=this.mprPlaneOverlay?.material;
+    if (!material) return;
+    const depthWrite=Boolean(this.gaussianModel),alphaTest=depthWrite ? 0.0001 : 0;
+    if (material.depthWrite===depthWrite && material.alphaTest===alphaTest) return;
+    material.depthWrite=depthWrite;
+    // Fully transparent CT air must not occlude splats behind the plane.
+    material.alphaTest=alphaTest;
+    material.needsUpdate=true;
+  }
+
   updateForegroundTransparency({ foregroundEnabled = false, frontAlpha = 0, foregroundDistance = 0, fadeWidth = 10 } = {}) {
     this.foregroundOptions = {
       enabled: foregroundEnabled,
@@ -590,7 +673,7 @@ export class ThreeSceneManager {
       transparencyMode: "auto",
     };
     this.modelVisibility.setOptions(this.foregroundOptions);
-    if (this.objModel) this.modelVisibility.applyToObject(this.objModel, this.foregroundOptions);
+    if (this.objModel && !this.gaussianModel) this.modelVisibility.applyToObject(this.objModel, this.foregroundOptions);
     this.requestRender();
   }
 
@@ -619,7 +702,7 @@ export class ThreeSceneManager {
     let doubleSidedMaterials = 0;
     let alphaHashMaterials = 0;
     object.traverse((child) => {
-      if (!child.isMesh) return;
+      if (!child.isMesh && !child.isPoints) return;
       meshes += 1;
       vertices += child.geometry?.attributes?.position?.count ?? 0;
       if (!child.geometry?.attributes?.uv) meshesWithoutUv += 1;
@@ -633,7 +716,7 @@ export class ThreeSceneManager {
         }
       }
     });
-    const box = new THREE.Box3().setFromObject(object);
+    const box = this.getObjectBounds(object);
     const size = new THREE.Vector3();
     const center = new THREE.Vector3();
     box.getSize(size);
@@ -643,6 +726,7 @@ export class ThreeSceneManager {
       fileName: object.userData.fileName || object.name || null,
       meshes,
       vertices,
+      splats: this.gaussianModel?.mesh.numSplats ?? 0,
       meshesWithoutUv,
       materialsWithMap,
       transparentMaterials,
@@ -693,13 +777,20 @@ export class ThreeSceneManager {
     this.requestRender();
   }
 
+  getObjectBounds(object) {
+    if (this.gaussianModel && object === this.gaussianModel.object) {
+      return this.gaussianModel.bounds.clone().applyMatrix4(object.matrixWorld);
+    }
+    return new this.THREE.Box3().setFromObject(object);
+  }
+
   refreshSceneContentBounds() {
     if (!this.THREE || !this.sceneContentBounds || !this.sceneContentSphere) return;
     this.sceneContentBounds.makeEmpty();
     for (const object of [this.box, this.objModel]) {
       if (!object) continue;
       object.updateMatrixWorld(true);
-      this.sceneContentBounds.expandByObject(object);
+      this.sceneContentBounds.union(this.getObjectBounds(object));
     }
     this.hasSceneContentBounds = !this.sceneContentBounds.isEmpty();
     if (this.hasSceneContentBounds) this.sceneContentBounds.getBoundingSphere(this.sceneContentSphere);
@@ -755,10 +846,12 @@ export class ThreeSceneManager {
     if (!this.running) return;
     if (this.controls) this.controls.update();
     this.updateCameraClipping();
+    this.gaussianModel?.syncVisibility(this.modelVisibility,this.camera);
     const useOit = this.foregroundOptions.enabled
       && this.foregroundOptions.frontAlpha > 0
       && this.foregroundOptions.frontAlpha < 1
       && this.weightedOit?.supported
+      && !this.gaussianModel
       && this.objModel;
     if (useOit) {
       const frontAlpha = this.foregroundOptions.frontAlpha;
@@ -858,13 +951,14 @@ export class ThreeSceneManager {
     const summary = this.modelVisibility?.getSummary?.() ?? null;
     return summary ? {
       ...summary,
-      requestedMode: "oit",
-      resolvedMode: this.weightedOit?.supported === true ? "oit" : "alphaHash",
+      requestedMode: this.gaussianModel ? "gaussian-alpha" : "oit",
+      resolvedMode: this.gaussianModel ? "gaussian-alpha" : this.weightedOit?.supported === true ? "oit" : "alphaHash",
       oitSupported: this.weightedOit?.supported === true,
       oitActive: this.foregroundOptions?.enabled === true
         && this.foregroundOptions?.frontAlpha > 0
         && this.foregroundOptions?.frontAlpha < 1
         && this.weightedOit?.supported === true
+        && !this.gaussianModel
         && Boolean(this.objModel),
     } : null;
   }

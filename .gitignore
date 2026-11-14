@@ -208,6 +208,7 @@ coverage/
 過去の開発/UnityPhotGra-main/ProjectSettings/UnityConnectSettings.asset
 過去の開発/UnityPhotGra-main/ProjectSettings/XRSettings.asset
 .venv/
+/data/gs/
 .streamlit/*.log
 .streamlit/*.pid
 tools/.dicom_viewer_venv/

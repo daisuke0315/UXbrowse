@@ -33,9 +33,9 @@ targetThree = camera.position + camera.forward * mprDistance
 ## 3Dモデルとの関係
 
 - 座標整合済みモデルは元の位置・回転・スケールを維持します。
-- 前景Alphaが0〜1の間では、対応環境でOITを使用します。
-- OIT非対応環境ではAlpha Hashへフォールバックします。
-- MPRの既定texture方向はV反転ONです。
+- メッシュは前景Alphaが0〜1の間で対応環境のOITを使用し、非対応環境ではAlpha Hashを使います。
+- 3DGSは同じMPR平面・物理FOV・固定前側・距離フェードを表示用シェーダーのuniformへ渡し、投影されたGaussianの画素ごとのopacityを制御します。GS時は透明画素をdiscardするMPR深度の後へGSを合成します。断面をまたぐGaussianの厳密切断ではありません。GSからCTやdepthを生成することはなく、MPRの画素値・サンプル座標の計算は従来と同じです。
+- 重畳textureのV反転は、3DGS読込時だけOFF、MESH/GLBなどの読込時は従来どおりONです。GSデモ・手動GS・Builder一式のすべてで適用します。「重畳反転リセット」も現在のモデルに対応する既定値へ戻します。U反転はモデル切替では変更せず、手動切替は引き続き可能です。CTの座標・画素値やGSの位置姿勢は変更しません。
 
 ## デバッグ情報
 
@@ -43,3 +43,9 @@ targetThree = camera.position + camera.forward * mprDistance
 - MPR基底`u / v`と断面中心
 - 座標変換、MPR生成、描画、合計処理時間
 - 範囲外画素数と無効値数
+
+
+### GSのMPR更新と切断境界（2026-11-14・現行仕様）
+MPR変更は表示用uniformだけを更新し、GSの生成器やソート対象のopacityを更新しない。MPR画像・同じ平面でのGS切断を同じ描画フレームへ反映する。古いソート結果に残った「見えない点」を待ってGSが再出現する遅延を避ける。カメラ移動に必要なSpark本来の位置・奥行きソートは維持する。
+
+前景判定は中心単位から表示画素単位へ変更する。SparkのGaussian描画面のNDCをworldへ逆投影し、MPR平面、矩形FOV、固定前側、距離フェードを評価する。前景Alpha=0はその画素をdiscardし、斜め・横方向でもGaussianの広がりが切断境界へはみ出さないようにする。FOV外のモデル、部分透明、CT空気領域の透過、Reverse-Z/通常深度を保持する。GSにメッシュ面や物体内部の密度を追加する処理ではなく、カメラへ投影したGaussian描画面での切断である。実物の断面形状や独立精度を保証しない。元PLY・モデル姿勢・CT画素/座標は変更せず、再学習を不要とする。

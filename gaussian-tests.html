@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <title>ViewSync 3DGS GPU tests</title>
+  <script type="importmap">{"imports":{"three":"./vendor/three/three.module.js","three/addons/":"./vendor/three/addons/"}}</script>
+  <style>body{background:#101418;color:#eee;font:14px monospace}#view{width:640px;height:480px}pre{white-space:pre-wrap}</style>
+</head>
+<body>
+  <h1>3DGS GPU・MPR合成試験</h1>
+  <div id="view"></div><pre id="output">実行中...</pre>
+  <script type="module">
+    import { ThreeSceneManager } from './src/three/ThreeSceneManager.js?v=gs-mpr-pixels-20261114';
+    import { viewerConfig } from './src/config/viewerConfig.js';
+    import { ThreeDicomCoordinateMapper } from './src/three/ThreeDicomCoordinateMapper.js';
+    const output=document.querySelector('#output'), lines=[];
+    const assert=(name,condition)=>{if(!condition)throw new Error(name);lines.push(`PASS ${name}`);output.textContent=lines.join('\n');};
+    const tick=()=>new Promise(requestAnimationFrame);
+    const logger={info(){},error(...args){console.error(...args);}};
+    let scene;
+    try {
+      const normalDepth=new URLSearchParams(location.search).has('normal-depth');
+      scene=await new ThreeSceneManager(document.querySelector('#view'),{...viewerConfig.three,reversedDepthBuffer:!normalDepth},logger).init();
+      const names=['x','y','z','f_dc_0','f_dc_1','f_dc_2','opacity','scale_0','scale_1','scale_2','rot_0','rot_1','rot_2','rot_3'];
+      const points=[];
+      for(let y=-10;y<=10;y+=2)for(let x=-10;x<=10;x+=2)points.push([x,y,5]);
+      const header=new TextEncoder().encode(`ply\nformat binary_little_endian 1.0\nelement vertex ${points.length}\n`
+        +names.map(n=>`property float ${n}\n`).join('')+'end_header\n');
+      const values=new Float32Array(points.flatMap(p=>[...p,1.77,-1.77,-1.77,4,0.5,0.5,-0.5,1,0,0,0]));
+      const file=new File([header,values],'synthetic.ply');
+      const summary=await scene.loadGaussianFile(file);
+      assert('GPU-001 decode real GS PLY',summary.splats===121 && summary.sourceFormat==='3DGS');
+      assert('GPU-002 source coordinates retained',Math.abs(summary.center[2]-5)<1e-4);
+      scene.camera.position.set(0,0,70);scene.camera.up.set(0,1,0);scene.controls.target.set(0,0,0);
+      scene.camera.lookAt(0,0,0);scene.controls.update();
+      scene.axes.visible=false;
+      for(let i=0;i<35;i++){scene.renderFrame();await tick();}
+      scene.renderFrame();
+      const gl0=scene.renderer.getContext(),initialPixel=new Uint8Array(4);
+      gl0.readPixels(Math.floor(gl0.drawingBufferWidth/2),Math.floor(gl0.drawingBufferHeight/2),1,1,gl0.RGBA,gl0.UNSIGNED_BYTE,initialPixel);
+      assert('GPU-003 splats produce red image',initialPixel[0]>200 && initialPixel[1]<20);
+      assert('GPU-004 generator compiles',!scene.gaussianModel.mesh.generatorError);
+      const canvas=document.createElement('canvas');canvas.width=32;canvas.height=32;
+      scene.mapper=new ThreeDicomCoordinateMapper();
+      const rgba=new Uint8ClampedArray(32*32*4);
+      for(let i=0;i<32*32;i++)rgba.set([0,255,0,255],i*4);
+      const result={width:32,height:32,rgba,pixels:new Int16Array(32*32),
+        plane:{center:[0,0,0],n:[0,0,1],u:[1,0,0],v:[0,1,0]}};
+      const updatePlane=()=>scene.updateMprPlaneOverlay(canvas,result,{spacingU:1,spacingV:1},
+        {visible:true,showBoundary:false,foregroundEnabled:true,frontAlpha:1,thresholdAlphaEnabled:true,transparentThreshold:-500});
+      updatePlane();
+      assert('GPU-011 CT plane writes depth and discards transparent air',scene.mprPlaneOverlay.material.depthWrite && scene.mprPlaneOverlay.material.alphaTest>0);
+      const sample=()=>{scene.renderFrame();const pixel=new Uint8Array(4),gl=scene.renderer.getContext();gl.readPixels(Math.floor(gl.drawingBufferWidth/2),Math.floor(gl.drawingBufferHeight/2),1,1,gl.RGBA,gl.UNSIGNED_BYTE,pixel);return [...pixel];};
+      const settle=async()=>{
+        scene.renderFrame();await scene.sparkRenderer.update({scene:scene.scene,camera:scene.camera});
+        for(let i=0;i<12;i++){await tick();scene.renderFrame();}
+      };
+      scene.updateForegroundTransparency({foregroundEnabled:true,frontAlpha:1});
+      scene.gaussianModel.syncVisibility(scene.modelVisibility,scene.camera);
+      await scene.sparkRenderer.update({scene:scene.scene,camera:scene.camera});
+      for(let i=0;i<25;i++){scene.renderFrame();await tick();}
+      const opaque=sample();
+      scene.updateForegroundTransparency({foregroundEnabled:true,frontAlpha:0});
+      scene.gaussianModel.syncVisibility(scene.modelVisibility,scene.camera);
+      await scene.sparkRenderer.update({scene:scene.scene,camera:scene.camera});
+      for(let i=0;i<25;i++){scene.renderFrame();await tick();}
+      const cut=sample();
+      assert('GPU-005 front GS alpha changes CT visibility',cut[1]>opaque[1]+40 && cut[0]<opaque[0]-40);
+      scene.updateForegroundTransparency({foregroundEnabled:true,frontAlpha:0.2});
+      await settle();
+      const partial=sample();
+      assert('GPU-015 partial front alpha blends CT and GS',partial[0]>0 && partial[1]>0);
+      scene.applyObjTransform({position:[0,0,-10]});
+      scene.updateForegroundTransparency({foregroundEnabled:false});
+      await settle();
+      const behind=sample();
+      assert('GPU-012 back GS is occluded by CT',behind[1]>240 && behind[0]<20);
+      result.pixels.fill(-1024);updatePlane();
+      scene.updateForegroundTransparency({foregroundEnabled:false});
+      await settle();
+      const air=sample();
+      assert('GPU-013 transparent CT air does not occlude back GS',air[0]>200 && air[1]<20);
+      scene.applyObjTransform({});
+      await settle();
+      const updateCutPlane=()=>{updatePlane();scene.updateForegroundTransparency({foregroundEnabled:true,frontAlpha:0});};
+      const savedAuto=scene.sparkRenderer.autoUpdate;scene.sparkRenderer.autoUpdate=false;
+      scene.updateForegroundTransparency({foregroundEnabled:true,frontAlpha:0});
+      result.plane={center:[0,0,10],n:[0,0,1],u:[1,0,0],v:[0,1,0]};updateCutPlane();
+      const restoredImmediately=sample();
+      assert('GPU-025 MPR change reveals GS in the same frame without regenerating splats',restoredImmediately[0]>200 && restoredImmediately[1]<20);
+      result.plane={center:[0,0,0],n:[0,0,1],u:[1,0,0],v:[0,1,0]};updateCutPlane();
+      assert('GPU-026 MPR change cuts GS in the same frame without regenerating splats',sample()[0]<50);
+      result.plane={center:[0,0,5],n:[1,0,.25],u:[0,1,0],v:[-.25,0,1]};updateCutPlane();scene.renderFrame();
+      const sampleWorld=x=>{
+        const ndc=new scene.THREE.Vector3(x,0,5).project(scene.camera),gl=scene.renderer.getContext(),pixel=new Uint8Array(4);
+        gl.readPixels(Math.floor((ndc.x+1)*gl.drawingBufferWidth/2),Math.floor((ndc.y+1)*gl.drawingBufferHeight/2),1,1,gl.RGBA,gl.UNSIGNED_BYTE,pixel);return [...pixel];
+      };
+      const backEdge=sampleWorld(-.5),frontEdge=sampleWorld(.5);
+      assert('GPU-027 oblique plane clips Gaussian footprint at the pixel boundary',backEdge[0]>180 && frontEdge[0]<50);
+      let transitionFailures=0;
+      for(let i=0;i<20;i++){
+        result.plane={center:[0,0,i%2?0:10],n:[0,0,1],u:[1,0,0],v:[0,1,0]};updateCutPlane();
+        const red=sample()[0];if(i%2?red>=50:red<=200)transitionFailures++;
+      }
+      assert('GPU-028 twenty consecutive MPR updates never use the previous cut',transitionFailures===0);
+      result.plane={center:[0,0,0],n:[0,0,1],u:[1,0,0],v:[0,1,0]};
+      scene.updateMprPlaneOverlay(canvas,result,{spacingU:.25,spacingV:.25},{visible:true,showBoundary:false,foregroundEnabled:true,frontAlpha:0,thresholdAlphaEnabled:true,transparentThreshold:-500});scene.renderFrame();
+      assert('GPU-029 finite MPR rectangle preserves GS outside the cut',sampleWorld(8)[0]>180 && sampleWorld(0)[0]<50);
+      scene.sparkRenderer.autoUpdate=savedAuto;
+      result.plane={center:[0,0,0],n:[0,0,1],u:[1,0,0],v:[0,1,0]};updatePlane();
+      scene.applyObjTransform({});
+      scene.setForegroundSideLocked(true);
+      scene.camera.position.set(0,0,-70);scene.camera.lookAt(0,0,0);scene.controls.update();
+      scene.updateForegroundTransparency({foregroundEnabled:true,frontAlpha:0});
+      await settle();
+      const locked=sample();
+      assert('GPU-016 lock keeps original front side after crossing plane',locked[0]<50);
+      scene.setForegroundSideLocked(false);
+      scene.camera.position.set(0,0,70);scene.camera.lookAt(0,0,0);scene.controls.update();
+      scene.updateForegroundTransparency({foregroundEnabled:true,frontAlpha:0,foregroundDistance:1,fadeWidth:1});
+      await settle();
+      const distant=sample();
+      assert('GPU-017 distance-limited fade preserves distant foreground',distant[0]>200);
+      const THREE=scene.THREE;
+      scene.box=new THREE.Mesh(new THREE.BoxGeometry(10,10,10),new THREE.MeshBasicMaterial());
+      scene.box.position.set(80,90,100);
+      const ctFocus=scene.focusObjModelAtDistance(70);
+      assert('GPU-020 CT center is preferred to GS scene/background center',ctFocus.every((v,i)=>Math.abs(v-[80,90,100][i])<1e-4));
+      const bundleFocus=scene.focusObjModelAtDistance(70,{useModelBounds:true});
+      assert('GPU-021 bundle focuses selected GS bounds',bundleFocus.every((v,i)=>Math.abs(v-scene.getModelSummary().center[i])<1e-4));
+      scene.box.geometry.dispose();scene.box.material.dispose();scene.box=null;
+      scene.applyObjTransform({position:[100,200,300],scale:2,opacity:0.4});
+      const moved=scene.getModelSummary();
+      assert('GPU-006 bounds follow physical transforms',Math.abs(moved.center[2]-310)<1e-4 && scene.gaussianModel.mesh.opacity===0.4);
+      const current=scene.gaussianModel;
+      try{await scene.loadGaussianFile(new File(['not a GS'],'bad.ply'));}catch{}
+      assert('GPU-007 invalid load preserves current model',scene.gaussianModel===current);
+      scene.loadObjText('v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3','test.obj');
+      assert('GPU-008 GS to mesh releases GS renderer',!scene.gaussianModel && !scene.sparkRenderer && scene.getModelSummary().sourceFormat==='OBJ');
+      assert('GPU-014 mesh restores CT depth state',!scene.mprPlaneOverlay.material.depthWrite && scene.mprPlaneOverlay.material.alphaTest===0);
+      const plyVertices='ply\nformat ascii 1.0\nelement vertex 3\nproperty float x\nproperty float y\nproperty float z\nproperty uchar red\nproperty uchar green\nproperty uchar blue\n';
+      const positions='10 20 30 255 0 0\n12 20 30 0 255 0\n10 22 30 0 0 255\n';
+      const meshFile=new File([plyVertices+'element face 1\nproperty list uchar int vertex_indices\nend_header\n'+positions+'3 0 1 2\n'],'mesh.ply');
+      await scene.loadBuilderPlyFile(meshFile,'mesh');
+      assert('GPU-022 bundle mesh retains coordinates and faces',scene.objModel.isMesh && scene.objModel.geometry.index.count===3 && scene.getModelSummary().center.every((v,i)=>Math.abs(v-[11,21,30][i])<1e-5));
+      const pointsFile=new File([plyVertices+'end_header\n'+positions],'dense.ply');
+      for(const kind of ['sparse','dense']){
+        await scene.loadBuilderPlyFile(pointsFile,kind);
+        assert('GPU-023 bundle '+kind+' keeps colored points',scene.objModel.isPoints && scene.getModelSummary().vertices===3 && !!scene.objModel.geometry.attributes.color);
+      }
+
+      await scene.loadGaussianFile(file);
+      assert('GPU-009 mesh to GS can reload',scene.getModelSummary().splats===121);
+      scene.clearObjModel();
+      assert('GPU-010 clearing GS removes bounds',!scene.objModel && !scene.hasSceneContentBounds);
+      const splatBytes=new Uint8Array(32),splatView=new DataView(splatBytes.buffer);
+      [0,0,5,1,1,1].forEach((v,i)=>splatView.setFloat32(i*4,v,true));
+      splatBytes.set([255,0,0,255,255,128,128,128],24);
+      const splatSummary=await scene.loadGaussianFile(new File([splatBytes],'one.splat'));
+      assert('GPU-018 SPLAT bytes load as Gaussian',splatSummary.splats===1 && Math.abs(splatSummary.center[2]-5)<1e-4);
+      let release;
+      const pending=scene.loadGaussianFile({name:'delayed.ply',arrayBuffer:()=>new Promise(resolve=>{release=resolve;})});
+      scene.loadObjText('v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3','latest.obj');
+      release(await file.arrayBuffer());
+      let cancelled=false;try{await pending;}catch{cancelled=true;}
+      assert('GPU-019 late GS load does not replace newer model',cancelled && scene.getModelSummary().fileName==='latest.obj');
+      scene.clearObjModel();
+      output.textContent=lines.join('\n')+`\n\n${lines.length} GPU tests passed (${scene.renderer.capabilities.reversedDepthBuffer?'Reverse-Z':'normal depth'}).`;
+    } catch(error) {output.textContent=lines.join('\n')+'\nFAIL '+error.stack;console.error(error);}
+  </script>
+</body>
+</html>

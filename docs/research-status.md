@@ -1,5 +1,17 @@
 # 研究・開発状況
 
+### 2026-11-15：MESH / GSデモ切替
+
+同日の調整で、GSの重畳V反転を既定OFFへ変更。MESHはONのまま、UVリセットはモデルごとの既定値に戻す。単体52件成功。実ブラウザでGSのOFF、MESHへの切替でON、GSへ戻して手動ON→リセットでOFFになることを確認。座標・画素値・モデル姿勢は変更していない。
+
+従来の260911ボタンの表示名をMESHに変更し、元GLB/MHA・データセットIDとiOS側は保持。GSボタンにはBuilder出力 `ViewSync-20261114-224725-5ff19ab3-9bbdb906` のmodel.ply・ct.mha・manifest・QCを `data/gs/` へ原本と同一内容でコピーした（Git対象外）。GSは手動Builder一式読込と同じ処理でCT affineを検証し、変換をリセットして開く。デモ切替ではファイル選択を使わず、フォルダ選択時のブラウザ標準確認は発生しない。データの外部送信は行わない。単体50件成功。実ブラウザでGS→MESH→GSの読込完了と、回転に伴うMPRの変化を確認した。物理精度の新規評価ではない。
+
+### 2026-11-13：3DGS直接表示
+
+独立版Builderと同じSpark 2.1.0を同梱し、ブラウザ本体へGS（PLY・SPLAT・SPZ）読込・CT/MPR連動・手前透過を追加した。座標の自動反転・自動スケール変更はしない。単体テスト38件、合成GS/CTの実GPU試験20件をReverse-Zと通常深度でそれぞれ成功。復号、座標保持、前後合成、透明CT背景、部分透過、固定前側、距離フェード、CT中心への注視、GS/メッシュ切替、再読込、古いロード結果による上書き防止を確認した。試験中に同梱r185のReverse-ZではrenderOrderを含む描画順が反転すると判明し、GSの合成順を修正した。
+
+Builderの生成済み実PLY（5,165 splats・約1.2MB、およびCT拘束出力249,706 splats・約59MB）を本体UIから選択し描画を確認し、大きいモデルで回転・ズームとMPR法線の追従を確認した。背景を含む全GS境界では注視位置が外れたため、CT読込済みではCT中心を注視する仕様にした。これらの入力と既定のみかんCTとの整合を検証したものではなく、確認画面は混同を避けるためCT重畳を非表示にした。SPZ実ファイル、Safari実機、CT/GCPの物理精度・継続描画FPS・長時間負荷は未検証。GSは外観表現であり、表示成功だけではCT整合や実測幾何精度を保証しない。再現手順は[READMEのテスト](../README.md#テスト)、設計は[判断記録](architecture-decisions.md)を参照。
+
 ### 2026-10-23：ViewSync BuilderのSparse生成と固定GCP BA
 
 独立アプリを追加し、公式COLMAPのALIKED/LightGlue→未知姿勢SfM→PyCOLMAP/Ceres固定GCP BA→Sparse/特徴地図/QC出力を実装。既存PNG20枚では20/20画像・963点を生成し、仮想GCPによる接続試験は出力まで成功。初期の自動テスト24件成功（補間対応後は下記32件）、合成DICOMのMPR・点指定・ジョブ中断/再実行をブラウザで確認。追加の指定JPEG 9枚は共有内部パラメータ・4096点・2400pxの条件で9/9画像・435点、実CT 4シリーズは復号とMPRを確認した。写真に対応するCTシリーズとGCPは未確定で、実測CT精度、検出スコア、既存MacAR直接ロード、配布の別PC受入・ライセンス監査は未完了。既存の研究データ・実写/3DGS方式は保持。[条件・結果・残件](../ViewSyncBuilder/docs/validation-20261023.md)。
@@ -59,10 +71,10 @@ MacAR内の62データ用フォルダ（約18GB）を`data/MacAR/`へ移動し�
 - DICOM患者座標に基づくVolume構築
 - 視線連動、Axial、Coronal、SagittalのMPR
 - 最近傍／三線形補間、Window Level／Width
-- GLB／OBJモデルの表示と位置・回転・スケール調整
-- Unlit・両面・depth test／depth write有効のモデル表示
+- GLB／OBJ／3DGSモデルの表示と位置・回転・スケール調整
+- メッシュのUnlit・両面・depth test／depth write表示、3DGSの異方性/SH色を使うSpark描画
 - MPR画像の3D空間への重畳
-- OITによる前景透過とAlpha Hashフォールバック
+- メッシュ前景のOIT／Alpha Hash、3DGS前景のGPU opacity制御
 - CT値しきい値によるMPR透過
 - CT座標のX／Y／Z反転、重畳UV反転、デバッグ表示
 - 操作感度・慣性調整、観察状態のロック
@@ -70,7 +82,7 @@ MacAR内の62データ用フォルダ（約18GB）を`data/MacAR/`へ移動し�
 
 ## テスト済み
 
-- `tests.html`の単体テスト32件
+- `tests.html`の単体テスト38件、`gaussian-tests.html`のGPU試験20件×2種類のdepth設定
 - ベクトル、座標変換、補間、Window処理
 - MHAヘッダ、型、バイナリ長、異常入力
 - GLB外部resourceの相対パス解決
@@ -79,7 +91,6 @@ MacAR内の62データ用フォルダ（約18GB）を`data/MacAR/`へ移動し�
 
 ## 未実装・対象外
 
-- Gaussian Splattingの直接読み込み
 - CTと可視光モデルの自動位置合わせ
 - 撮影・SfM・GCP指定・モデル生成の自動化
 - 圧縮DICOM、Enhanced CT、PACS、DICOMweb
@@ -136,3 +147,15 @@ MacAR内の62データ用フォルダ（約18GB）を`data/MacAR/`へ移動し�
 ### 2026-10-05：写真照合前の未使用GPUメモリ解放を反映
 
 ユーザーの反映依頼により、MPS写真照合workerの入口で同期・未使用キャッシュ解放を一度行う処理を実装。初回・再照合が対象で、候補拡張時には繰り返さず、CPU・ライブ追跡・特徴抽出設定・PnP/QCは維持する。全507テスト成功。製品経路で3枚×2回の実写MPS照合を実施し、全PASS、対応数・候補順・姿勢は解放なし比較試験と一致、driver確保量4.33〜4.59GB。2巡目は2590/2593/2598が1.65/1.63/6.23秒で、初回準備・候補拡張の時間は残る。元の20秒の解消と長期GUI運用は未確定。Python再起動後に適用。[反映仕様・検証結果](../MacAR/PHOTO_CACHE_VALIDATION_20261005.md#製品反映後の検証)。
+
+
+## Builder出力フォルダ（2026-11-14・現行仕様）
+ファイルメニュー「DICOM / Builder出力フォルダ」でViewSync Builderの一式フォルダを選択できる。viewsync-bundle.jsonを検証し、ct.mhaと選択モデルを連続して開く。元DICOMはDICOM/に保持する。CTは選択モデル範囲へ1 voxelの余白付きで自動切り出しされる。画素値・spacing・方向を保持し、原点だけを元gridの切り出し位置へ移すため、モデルとDICOM LPS/mmで一致する。manifestのct.metadataは切り出し後、ct.source_metadataは実行時CT原本の情報、ct.cropは元gridでの切り出し範囲を表す。補間位置は切り出し後indexと元indexを記録し、実行時QCを同梱する。DICOM/は全シリーズの原本保管用で、表示には切り出し済みct.mhaを使う。3DGS PLY、Sparse/Dense点群PLY、メッシュPLY、テクスチャGLBを種類別に読み分ける。座標はすべてDICOM LPS/mm。手動の軸反転・移動・倍率は一式を開く際にリセットする。フォルダ内の相対参照だけを許可し、未対応schema、欠落ファイル、不正座標は読み込み前に拒否する。従来のDICOMフォルダ読込は継続する。
+
+通常のBuilder GLBはY-up/mだが、一式出力のGLBには逆変換の親ノードが追加されLPS/mmになる。形状・テクスチャ・GS属性は再生成しない。Sparse/DenseのPLYは一式読込経由で点群として扱い、手動GSファイル入力は3DGS専用のまま。出力・読込の成功は精度保証ではなく、GS幾何精度や独立TRE未検証は未検証として扱う。
+
+2026-11-14・CT自動切り出し導入前の検証履歴：Builder一式から実GS238,083点と512×512×441 CTを同時読込、affine一致、console errorなしを確認。tests.html 48件、GPU24件をReverse-Z/通常深度で確認。ロック解除後、選択モデル中心へ初期フォーカスを変更した一式の再読込、MPR表示、console errorなしを確認済み。元モデル・元DICOMは変更しない。
+
+2026-11-14・GS切断更新：world modifierによる中心単位のopacity更新を表示fragment shaderの画素判定へ置き換えた。MPR変更時の全点再生成・ソート反映待ちをなくし、表示上の境界を改善。変更前の即時反映失敗を再現後、GPU29件×2深度方式、一般ブラウザ48件が成功。実GS238,083点とCTで表示・方向切替、console errorなしを確認。記録：data/validation/gs-mpr-pixels-20261114/README.md。実断面形状・独立精度の保証ではない。
+
+2026-11-14・CT切り出し出力：Builder 0.24.0は選択モデルの中心/頂点範囲でCTを元grid上から切り出す。実GS238,083点と221×217×237 CTの一式読込、原画素・affine整合・元DICOM保持、console errorなしを確認。補間と原本のprovenanceはmanifestへ保持。検証記録：data/validation/ct-gs-roi-20261114/README.md。

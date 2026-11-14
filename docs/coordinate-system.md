@@ -5,6 +5,8 @@ Builder 0.3.0のCTメッシュPLY/OBJはLPS/mm。GLBはルート行列で`0.001�
 
 ## 基本規約
 
+3DGSは生成済み座標を保持して読み込む。独立版ViewSync BuilderのCT拘束GS出力はDICOM LPS/mmで、`scene_transform.json`が恒等変換であることを生成側が検査する。GSはGLB用のY-up/m変換を適用しない。GS読込時も自動反転・自動中心移動をしない。Sparkの拡張座標表現（float32）を使い、表示用の量子化による位置精度低下を避ける。写真のみの生成結果や外部GSは座標・単位をCTへ整合してから使用する。
+
 - Volumeは一次元TypedArrayで保持し、論理順序は`volume[z][y][x]`です。
 - `x`は画像の列、`y`は行、`z`は物理位置順のスライスです。
 - インデックスは`z * width * height + y * width + x`です。
@@ -53,3 +55,9 @@ center = target + normalOffset * n
 設定値は[`src/config/viewerConfig.js`](../src/config/viewerConfig.js)で管理します。
 
 ViewSync BuilderのCT欠損補間は、元DICOMのIPP/IOPから求めたLPS/mm格子の内部にだけ断面を追加する。元断面の位置とHUは保持し、補間位置・両端元断面・重みを記録する。補間影響を受けるGCP/評価点は、元断面由来の点と区別する。[現行設計](../ViewSyncBuilder/docs/implementation.md)。
+
+
+## Builder出力フォルダ（2026-11-14・現行仕様）
+ファイルメニュー「DICOM / Builder出力フォルダ」でViewSync Builderの一式フォルダを選択できる。viewsync-bundle.jsonを検証し、ct.mhaと選択モデルを連続して開く。元DICOMはDICOM/に保持する。CTは選択モデル範囲へ1 voxelの余白付きで自動切り出しされる。画素値・spacing・方向を保持し、原点だけを元gridの切り出し位置へ移すため、モデルとDICOM LPS/mmで一致する。manifestのct.metadataは切り出し後、ct.source_metadataは実行時CT原本の情報、ct.cropは元gridでの切り出し範囲を表す。補間位置は切り出し後indexと元indexを記録し、実行時QCを同梱する。DICOM/は全シリーズの原本保管用で、表示には切り出し済みct.mhaを使う。3DGS PLY、Sparse/Dense点群PLY、メッシュPLY、テクスチャGLBを種類別に読み分ける。座標はすべてDICOM LPS/mm。手動の軸反転・移動・倍率は一式を開く際にリセットする。フォルダ内の相対参照だけを許可し、未対応schema、欠落ファイル、不正座標は読み込み前に拒否する。従来のDICOMフォルダ読込は継続する。
+
+通常のBuilder GLBはY-up/mだが、一式出力のGLBには逆変換の親ノードが追加されLPS/mmになる。形状・テクスチャ・GS属性は再生成しない。Sparse/DenseのPLYは一式読込経由で点群として扱い、手動GSファイル入力は3DGS専用のまま。出力・読込の成功は精度保証ではなく、GS幾何精度や独立TRE未検証は未検証として扱う。

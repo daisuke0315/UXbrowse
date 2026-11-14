@@ -3,6 +3,7 @@
   <head>
     <meta charset="utf-8">
     <title>browser-mpr tests</title>
+    <script type="importmap">{"imports":{"three":"./vendor/three/three.module.js","three/addons/":"./vendor/three/addons/"}}</script>
     <style>
       body { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; background: #101418; color: #e6edf3; }
       pre { white-space: pre-wrap; }
@@ -18,10 +19,14 @@
       import { WindowingProcessor } from "./src/WindowingProcessor.js";
       import { volumeCenter, volumeVoxelCenterSpan } from "./src/VolumeGeometry.js";
       import { ThreeDicomCoordinateMapper } from "./src/three/ThreeDicomCoordinateMapper.js";
-      import { ThreeSceneManager, calculateRequiredCameraFar, calculateRequiredCameraNear, resolveLocalGltfResource } from "./src/three/ThreeSceneManager.js?v=double-sided-depth";
+      import { ThreeSceneManager, calculateRequiredCameraFar, calculateRequiredCameraNear, resolveLocalGltfResource } from "./src/three/ThreeSceneManager.js?v=gs-mpr-pixels-20261114";
       import { dot, length } from "./src/math3d.js";
       import { resolveViewSyncLaunchContext } from "./src/ViewSyncLaunchContext.js";
+      import { validateGaussianPly } from "./src/three/GaussianModel.js";
 
+      import {resolveBuilderBundle,validateBundleVolume} from "./src/ViewSyncBundle.js";
+      import { DEMO_DATASETS } from "./src/DemoDatasets.js";
+      import { getDefaultMprUvFlip } from "./src/config/viewerConfig.js?v=gs-v-flip-1";
       const lines = [];
       function assert(name, condition, details = "") {
         if (!condition) throw new Error(`${name} failed ${details}`);
@@ -30,6 +35,37 @@
       function close(a, b, eps = 1e-6) {
         return Math.abs(a - b) <= eps;
       }
+
+      assert("DEMO MESH retains existing mesh data", DEMO_DATASETS["260911"].name === "MESH" && DEMO_DATASETS["260911"].glbUrl === "./data/260911/260108-3.glb?v=1");
+      assert("DEMO GS opens a paired Builder bundle", DEMO_DATASETS.gs.name === "GS" && DEMO_DATASETS.gs.bundleUrl === "./data/gs/viewsync-bundle.json");
+      assert("MPR GS defaults to V flip OFF", getDefaultMprUvFlip("3DGS").join() === "1,1");
+      assert("MPR mesh retains V flip ON", ["GLB", "OBJ", "PLY", undefined].every(format => getDefaultMprUvFlip(format).join() === "1,-1"));
+
+      {
+      async function rejectBundle(files){let rejected=false;try{await resolveBuilderBundle(files);}catch{rejected=true;}assert('BUNDLE invalid or missing reference rejected',rejected);}
+const manifest={format:'viewsync-bundle',schema_version:1,coordinate_system:'DICOM_LPS',unit:'mm',model:{kind:'gaussian',file:'model.ply'},ct:{file:'ct.mha',metadata:{dimensions:[2,3,4],affine:[[1,0,0,5],[0,2,0,6],[0,0,3,7],[0,0,0,1]]}}};
+const file=(name,text='x')=>({name:name.split('/').at(-1),webkitRelativePath:'folder/'+name,size:text.length,text:async()=>text});
+const bundleFiles=[file('viewsync-bundle.json',JSON.stringify(manifest)),file('ct.mha'),file('model.ply'),file('DICOM/0.dcm')];
+assert('BUNDLE-001 normal DICOM folder',await resolveBuilderBundle([file('0.dcm')])===null);
+const bundle=await resolveBuilderBundle(bundleFiles);assert('BUNDLE-002 exact selected files',bundle.model===bundleFiles[2] && bundle.ct===bundleFiles[1]);
+const volume={metadata:{dimensions:[2,3,4],origin:[5,6,7],spacing:[1,2,3],direction:[1,0,0,0,1,0,0,0,1]}};validateBundleVolume(bundle,volume);
+let badOrigin=false;try{validateBundleVolume(bundle,{metadata:{...volume.metadata,origin:[0,0,0]}});}catch{badOrigin=true;}assert('BUNDLE-003 coordinate mismatch rejected',badOrigin);
+for(const change of [{unit:'m'},{schema_version:2},{model:{kind:'gaussian',file:'../model.ply'}},{model:{kind:'unknown',file:'model.ply'}},{ct:{file:'https://host/ct.mha'}}])await rejectBundle([file('viewsync-bundle.json',JSON.stringify({...manifest,...change})),...bundleFiles.slice(1)]);
+await rejectBundle(bundleFiles.slice(0,2));await rejectBundle([...bundleFiles,bundleFiles[2]]);
+
+      }
+      const gsHeader = new TextEncoder().encode('ply\nformat binary_little_endian 1.0\nelement vertex 2\n'
+        + ['x','y','z','scale_0','scale_1','scale_2','rot_0','rot_1','rot_2','rot_3','opacity','f_dc_0','f_dc_1','f_dc_2']
+          .map(name => `property float ${name}\n`).join('') + 'end_header\n');
+      assert('GS-001 Gaussian PLY accepted', validateGaussianPly(gsHeader) === 2);
+      let pointPlyRejected = false;
+      try { validateGaussianPly(new TextEncoder().encode('ply\nformat ascii 1.0\nelement vertex 1\nproperty float x\nproperty float y\nproperty float z\nend_header\n')); }
+      catch { pointPlyRejected = true; }
+      assert('GS-002 ordinary point PLY rejected', pointPlyRejected);
+      let emptyPlyRejected = false;
+      try { validateGaussianPly(new TextEncoder().encode(new TextDecoder().decode(gsHeader).replace('vertex 2','vertex 0'))); }
+      catch { emptyPlyRejected = true; }
+      assert('GS-003 empty GS rejected', emptyPlyRejected);
 
       const plane = new MprPlaneCalculator().calculate({
         eye: [0, 0, -10],
