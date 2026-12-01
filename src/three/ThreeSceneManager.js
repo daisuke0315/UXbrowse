@@ -1,6 +1,6 @@
 import { volumeCenter, volumeDisplaySpan, volumeVoxelCenterSpan } from "../VolumeGeometry.js";
 import { ModelVisibilityShaderController } from "./ModelVisibilityShaderController.js?v=locked-foreground-side-1";
-import { MprPlaneOverlay } from "./MprPlaneOverlay.js?v=overlay-preview-2";
+import { MprPlaneOverlay } from "./MprPlaneOverlay.js?v=mpr-row-orientation-20261116";
 import { WeightedBlendedOitRenderer } from "./WeightedBlendedOitRenderer.js?v=locked-foreground-side-1";
 import { GaussianModel } from "./GaussianModel.js?v=gs-mpr-pixels-20261114";
 

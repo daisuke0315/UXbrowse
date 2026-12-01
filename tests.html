@@ -19,14 +19,14 @@
       import { WindowingProcessor } from "./src/WindowingProcessor.js";
       import { volumeCenter, volumeVoxelCenterSpan } from "./src/VolumeGeometry.js";
       import { ThreeDicomCoordinateMapper } from "./src/three/ThreeDicomCoordinateMapper.js";
-      import { ThreeSceneManager, calculateRequiredCameraFar, calculateRequiredCameraNear, resolveLocalGltfResource } from "./src/three/ThreeSceneManager.js?v=gs-mpr-pixels-20261114";
+      import { ThreeSceneManager, calculateRequiredCameraFar, calculateRequiredCameraNear, resolveLocalGltfResource } from "./src/three/ThreeSceneManager.js?v=mpr-row-orientation-20261116";
       import { dot, length } from "./src/math3d.js";
       import { resolveViewSyncLaunchContext } from "./src/ViewSyncLaunchContext.js";
       import { validateGaussianPly } from "./src/three/GaussianModel.js";
 
       import {resolveBuilderBundle,validateBundleVolume} from "./src/ViewSyncBundle.js";
       import { DEMO_DATASETS } from "./src/DemoDatasets.js";
-      import { getDefaultMprUvFlip } from "./src/config/viewerConfig.js?v=gs-v-flip-1";
+      import { DEFAULT_MPR_UV_FLIP } from "./src/config/viewerConfig.js?v=no-alignment-flips-1";
       const lines = [];
       function assert(name, condition, details = "") {
         if (!condition) throw new Error(`${name} failed ${details}`);
@@ -38,8 +38,9 @@
 
       assert("DEMO MESH retains existing mesh data", DEMO_DATASETS["260911"].name === "MESH" && DEMO_DATASETS["260911"].glbUrl === "./data/260911/260108-3.glb?v=1");
       assert("DEMO GS opens a paired Builder bundle", DEMO_DATASETS.gs.name === "GS" && DEMO_DATASETS.gs.bundleUrl === "./data/gs/viewsync-bundle.json");
-      assert("MPR GS defaults to V flip OFF", getDefaultMprUvFlip("3DGS").join() === "1,1");
-      assert("MPR mesh retains V flip ON", ["GLB", "OBJ", "PLY", undefined].every(format => getDefaultMprUvFlip(format).join() === "1,-1"));
+      assert("MPR defaults to both UV flips OFF", DEFAULT_MPR_UV_FLIP.join() === "1,1");
+      const manualFlip = [...DEFAULT_MPR_UV_FLIP]; manualFlip[1] = -1;
+      assert("MPR manual flip does not change reset defaults", DEFAULT_MPR_UV_FLIP.join() === "1,1" && manualFlip[1] === -1);
 
       {
       async function rejectBundle(files){let rejected=false;try{await resolveBuilderBundle(files);}catch{rejected=true;}assert('BUNDLE invalid or missing reference rejected',rejected);}

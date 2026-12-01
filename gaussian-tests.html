@@ -10,7 +10,7 @@
   <h1>3DGS GPU・MPR合成試験</h1>
   <div id="view"></div><pre id="output">実行中...</pre>
   <script type="module">
-    import { ThreeSceneManager } from './src/three/ThreeSceneManager.js?v=gs-mpr-pixels-20261114';
+    import { ThreeSceneManager } from './src/three/ThreeSceneManager.js?v=mpr-row-orientation-20261116';
     import { viewerConfig } from './src/config/viewerConfig.js';
     import { ThreeDicomCoordinateMapper } from './src/three/ThreeDicomCoordinateMapper.js';
     const output=document.querySelector('#output'), lines=[];
@@ -21,6 +21,31 @@
     try {
       const normalDepth=new URLSearchParams(location.search).has('normal-depth');
       scene=await new ThreeSceneManager(document.querySelector('#view'),{...viewerConfig.three,reversedDepthBuffer:!normalDepth},logger).init();
+      // MPR sampling row 0 is the negative-V edge, independent of any prior GS upload.
+      scene.mapper=new ThreeDicomCoordinateMapper();
+      scene.camera.position.set(0,0,70);scene.camera.up.set(0,1,0);scene.controls.target.set(0,0,0);
+      scene.camera.lookAt(0,0,0);scene.controls.update();scene.axes.visible=false;
+      const orientationCanvas=document.createElement('canvas');orientationCanvas.width=32;orientationCanvas.height=32;
+      const orientationRgba=new Uint8ClampedArray(32*32*4);
+      for(let y=0;y<32;y++)for(let x=0;x<32;x++)orientationRgba.set(y<16?[255,0,0,255]:[0,0,255,255],(y*32+x)*4);
+      const orientationResult={width:32,height:32,rgba:orientationRgba,pixels:new Int16Array(1024),
+        plane:{center:[0,0,0],n:[0,0,1],u:[1,0,0],v:[0,1,0]}};
+      let orientationPixels;
+      const checkOrientation=()=>{
+        scene.updateMprPlaneOverlay(orientationCanvas,orientationResult,{spacingU:1,spacingV:1},{visible:true,showBoundary:false});
+        scene.renderFrame();
+        const gl=scene.renderer.getContext(),bottom=new Uint8Array(4),top=new Uint8Array(4);
+        const p=new scene.THREE.Vector3(0,-8,0).project(scene.camera);
+        gl.readPixels(Math.floor((p.x+1)*gl.drawingBufferWidth/2),Math.floor((p.y+1)*gl.drawingBufferHeight/2),1,1,gl.RGBA,gl.UNSIGNED_BYTE,bottom);
+        p.set(0,8,0).project(scene.camera);
+        gl.readPixels(Math.floor((p.x+1)*gl.drawingBufferWidth/2),Math.floor((p.y+1)*gl.drawingBufferHeight/2),1,1,gl.RGBA,gl.UNSIGNED_BYTE,top);
+        orientationPixels={bottom:[...bottom],top:[...top],near:scene.camera.near,far:scene.camera.far,eye:scene.camera.position.toArray(),flipY:scene.mprPlaneOverlay.texture.flipY};
+        return bottom[0]>220 && bottom[2]<20 && top[2]>220 && top[0]<20;
+      };
+      assert('GPU-030 first MPR rows map to their physical V coordinates',checkOrientation());
+      const previewCtx=orientationCanvas.getContext('2d');
+      assert('GPU-031 preview top matches positive camera-up side',previewCtx.getImageData(16,4,1,1).data[2]>220);
+      scene.mprPlaneOverlay.setOptions({visible:false});
       const names=['x','y','z','f_dc_0','f_dc_1','f_dc_2','opacity','scale_0','scale_1','scale_2','rot_0','rot_1','rot_2','rot_3'];
       const points=[];
       for(let y=-10;y<=10;y+=2)for(let x=-10;x<=10;x+=2)points.push([x,y,5]);
@@ -40,6 +65,13 @@
       gl0.readPixels(Math.floor(gl0.drawingBufferWidth/2),Math.floor(gl0.drawingBufferHeight/2),1,1,gl0.RGBA,gl0.UNSIGNED_BYTE,initialPixel);
       assert('GPU-003 splats produce red image',initialPixel[0]>200 && initialPixel[1]<20);
       assert('GPU-004 generator compiles',!scene.gaussianModel.mesh.generatorError);
+      scene.loadObjText('v 100 100 0\nv 101 100 0\nv 100 101 0\nf 1 2 3','orientation.obj');
+      const restoredOrientation=checkOrientation();
+      if(!restoredOrientation)throw new Error('MPR orientation after GS: '+JSON.stringify(orientationPixels));
+      assert('GPU-032 MPR orientation stays correct after GS to mesh transition',restoredOrientation);
+      scene.mprPlaneOverlay.setOptions({visible:false});
+      await scene.loadGaussianFile(file);
+      for(let i=0;i<35;i++){scene.renderFrame();await tick();}
       const canvas=document.createElement('canvas');canvas.width=32;canvas.height=32;
       scene.mapper=new ThreeDicomCoordinateMapper();
       const rgba=new Uint8ClampedArray(32*32*4);

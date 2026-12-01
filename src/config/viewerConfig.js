@@ -1,6 +1,4 @@
-export function getDefaultMprUvFlip(sourceFormat) {
-  return [1, sourceFormat === "3DGS" ? 1 : -1];
-}
+export const DEFAULT_MPR_UV_FLIP = Object.freeze([1, 1]);
 
 export const viewerConfig = {
   three: {

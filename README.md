@@ -45,7 +45,8 @@ CT断面画像（MPR）と可視光3Dモデルを、ブラウザ上で重ねて�
 - `For Specialist` → `データ読込`：手元のCT・モデルを選択
 - 3DGSは `データ読込` → `3DGSモデル` から選択します。BuilderのCT拘束出力 `gaussian/splat.ply` はLPS/mmのまま読み込み、既存の位置・回転・スケール・不透明度設定とMPR連動を使用できます。写真のみの任意座標モデルはCTとの整合が別途必要です。
 - GSに背景が含まれていても対象へ向けるよう、CT読込済みならカメラはCT範囲の中心を注視します。GSの座標は変えません。対応するCTを先に読み込んでください。
-- GS読込時は「重畳 V反転」をOFFにします。MESHなどへ切り替えると従来のONに戻ります。反転リセットもモデルごとの既定値を使い、CT座標やモデルの位置姿勢は変えません。
+- 「位置合わせ詳細」のCT座標X/Y/Z反転・重畳U/V反転は、モデル種類によらず既定ですべてOFFです。モデル読込時と重畳UVリセット時もU/VをOFFにします。手動での反転は引き続き可能です。
+- MPRの画像行と断面のV方向を内部で揃え、初回表示もGS経由の切替後も同じ上下方向に描画します。反転チェックで内部の画像転送方向を補正する必要はありません。
 - 読み込むCTと可視光モデルは、同じ座標系へ高精度に整合されている必要があります。
 
 ## ローカル起動
@@ -55,6 +56,8 @@ GSボタンは `data/gs/` の `viewsync-bundle.json`・`model.ply`・`ct.mha` �
 MacARのPythonライブ処理は[MacARの説明](MacAR/README.md)を参照してください。コードは`MacAR/`、ローカル画像・特徴地図・モデル・ログはGit対象外の`data/MacAR/`に分離しています。[データ配置](MacAR/docs/data-layout.md)。以下は独立したブラウザビューアの起動方法です。
 
 Node.jsやビルド処理は不要です。
+
+macOSでは、リポジトリ直下の `start_viewsync.command` をダブルクリックすると、ローカルサーバー（127.0.0.1:5173）を起動して既定のブラウザでViewSyncを開きます。Python 3が必要です。使用中は起動したターミナルを開いたままにし、Control＋Cで停止してください。すでに同じポートでViewSyncが動いている場合は画面だけを開き、既存サーバーは停止しません。別のアプリがポートを使用している場合は、エラーを表示して終了します。
 
 ```bash
 git clone https://github.com/daisuke0315/UXbrowse.git
@@ -124,7 +127,7 @@ tools/start_dicom_viewer.command /path/to/dicom-folder
 
 - `http://localhost:5173/tests.html` を開くと、座標変換・補間・MHA読込などの単体テストを実行できます。
 - 単体テストは52件です（Builder一式の検証・MESH/GSの登録設定と重畳反転の既定値を含む）。
-- `http://localhost:5173/gaussian-tests.html` は合成GS/CTによる実GPU試験20件、`gaussian-tests.html?normal-depth=1` は通常深度での同じ20件を実行します。PLY・SPLATの実復号、座標保持、MPR前後合成・透明背景・半透明・固定前側・距離フェード、CT中心への注視、モデル切替・再読込・遅延ロードの競合を確認します。
+- `http://localhost:5173/gaussian-tests.html` は合成GS/CTによる実GPU試験32件、`gaussian-tests.html?normal-depth=1` は通常深度での同じ32件を実行します。PLY・SPLATの実復号、座標保持、MPR前後合成・透明背景・半透明・固定前側・距離フェード、CT中心への注視、モデル切替・再読込・遅延ロードの競合、初回とGS切替後のMPR上下方向・プレビューを確認します。
 - Builder由来の実PLY（5,165 splatsおよび249,706 splats・約59MB）のUI読込・描画・回転・ズームを確認しました。SPZ実ファイル、継続描画FPS・長時間負荷、Safari実機、実CTとGSの物理的な一致精度は未検証です。
 
 

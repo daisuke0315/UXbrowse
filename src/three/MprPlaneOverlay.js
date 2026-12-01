@@ -57,6 +57,9 @@ export class MprPlaneOverlay {
     this.textureCanvas.height = canvas.height;
     this.textureContext = this.textureCanvas.getContext("2d");
     this.texture = new THREE.CanvasTexture(this.textureCanvas);
+    // MPR row 0 samples -V; PlaneGeometry v=0 is also -V.
+    // Do not apply CanvasTexture's default upload-time vertical flip.
+    this.texture.flipY = false;
     this.texture.colorSpace = THREE.SRGBColorSpace;
     this.texture.needsUpdate = true;
     this.material = new THREE.MeshBasicMaterial({
@@ -114,7 +117,8 @@ export class MprPlaneOverlay {
     const cameraUp = new this.THREE.Vector3(0, 1, 0).applyQuaternion(camera.quaternion).normalize();
     return {
       mirrorU: displayPose.u.dot(cameraRight) < 0,
-      mirrorV: displayPose.v.dot(cameraUp) < 0,
+      // Canvas rows grow down, while plane V and camera up grow upward.
+      mirrorV: displayPose.v.dot(cameraUp) > 0,
     };
   }
 

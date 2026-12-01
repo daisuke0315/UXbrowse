@@ -8,8 +8,8 @@ import { MprRenderer } from "./MprRenderer.js?v=performance-pass-1";
 import { ValidationLogger } from "./ValidationLogger.js";
 import { formatVector } from "./math3d.js";
 import { volumeCenter } from "./VolumeGeometry.js";
-import { viewerConfig, getDefaultMprUvFlip } from "./config/viewerConfig.js?v=gs-v-flip-1";
-import { ThreeSceneManager } from "./three/ThreeSceneManager.js?v=gs-mpr-pixels-20261114";
+import { viewerConfig, DEFAULT_MPR_UV_FLIP } from "./config/viewerConfig.js?v=no-alignment-flips-1";
+import { ThreeSceneManager } from "./three/ThreeSceneManager.js?v=mpr-row-orientation-20261116";
 import { ThreeCameraController } from "./three/ThreeCameraController.js";
 import { ThreeDicomCoordinateMapper } from "./three/ThreeDicomCoordinateMapper.js";
 import { DynamicMprController, constrainDicomInputToPlane } from "./three/DynamicMprController.js?v=fixed-mpr-plane-2";
@@ -34,7 +34,7 @@ const launchContext = resolveViewSyncLaunchContext(window.location.search, DEMO_
 const STARTUP_DEMO = launchContext.dataset;
 // MPRキャンバスは読影用の正表示を維持し、Three.js重畳面で生じる
 // CanvasTexture／裏面表示のU/V差だけをtexture座標で補正する。
-// Overlay texture orientation is selected for the loaded model; CT coordinates stay unchanged.
+// Overlay texture defaults do not flip either axis; CT coordinates stay unchanged.
 
 const state = {
   volume: null,
@@ -47,7 +47,7 @@ const state = {
   threeReady: false,
   dynamicInfo: null,
   volumeAxisFlip: [1, 1, 1],
-  mprUvFlip: getDefaultMprUvFlip(),
+  mprUvFlip: [...DEFAULT_MPR_UV_FLIP],
   observationLocked: false,
   startupDemoToken: 0,
   startupDemoLoading: false,
@@ -425,7 +425,7 @@ async function loadBuilderBundle(bundle, isCurrent = () => true) {
     else if (kind==='texture') await state.threeScene.loadGlbFile(bundle.model,options);
     else await state.threeScene.loadBuilderPlyFile(bundle.model,kind,options);
     if (!isCurrent()) return;
-    applyModelMprVDefault();
+    resetMprUvFlip();
     state.threeScene.focusObjModelAtDistance(readFloat(els.objMprDistance,DEFAULT_MPR_DISTANCE),{useModelBounds:true});
     requestObjectLinkedMpr('builder-bundle');writeDiagnostics();
     els.statusText.textContent=`Builder一式 読込完了：${kind} ＋ CT（DICOM LPS / mm）`;
@@ -486,7 +486,7 @@ async function handleGaussianFile(file) {
   try {
     els.statusText.textContent = `${file.name} を3DGSとして読込中...`;
     const summary = await state.threeScene.loadGaussianFile(file, getObjOptions());
-    applyModelMprVDefault();
+    resetMprUvFlip();
     clearDemoPhantomForModel();
     const distance=state.volume ? readFloat(els.objMprDistance, DEFAULT_MPR_DISTANCE) : Math.max(1,Math.hypot(...summary.size));
     state.threeScene.focusObjModelAtDistance(distance);
@@ -511,7 +511,7 @@ async function handleGlbFile(file) {
     els.statusText.textContent = `${file.name} を読込中...`;
     // GLBの色・texture・alpha設定を引き継ぎ、外観参照向けのUnlit materialへ変換する。
     await state.threeScene.loadGlbFile(file, getObjOptions());
-    applyModelMprVDefault();
+    resetMprUvFlip();
     clearDemoPhantomForModel();
     els.statusText.textContent = `GLB読込完了: ${file.name}`;
     requestObjectLinkedMpr("glb-file");
@@ -587,12 +587,7 @@ function toggleMprUvFlip(axis) {
 }
 
 function resetMprUvFlip() {
-  state.mprUvFlip = getDefaultMprUvFlip(state.threeScene?.getObjSummary()?.sourceFormat);
-  applyMprUvFlip();
-}
-
-function applyModelMprVDefault() {
-  state.mprUvFlip[1] = getDefaultMprUvFlip(state.threeScene?.getObjSummary()?.sourceFormat)[1];
+  state.mprUvFlip = [...DEFAULT_MPR_UV_FLIP];
   applyMprUvFlip();
 }
 
@@ -832,7 +827,7 @@ async function loadBundledDemo(demo, { startup = false } = {}) {
     if (token !== state.startupDemoToken) return;
     await state.threeScene.loadGlbArrayBuffer(glbBuffer, demo.modelFileName, getObjOptions());
     if (token !== state.startupDemoToken) return;
-    applyModelMprVDefault();
+    resetMprUvFlip();
 
     // 先にモデルの描画機会を作り、その後に大容量CTを読み込む。
     await new Promise((resolve) => requestAnimationFrame(resolve));
