@@ -30,5 +30,15 @@ export const DEMO_DATASETS = Object.freeze({
   gs: {
     id: "gs", name: "GS", mprDistance: 300,
     bundleUrl: "./data/gs/viewsync-bundle.json",
+    modelGzip: true,
   },
 });
+
+export async function fetchDemoBundleFiles(demo, pageUrl, fetchBuffer, decompressGzip) {
+  const base = new URL(".", new URL(demo.bundleUrl, pageUrl));
+  return Promise.all(["viewsync-bundle.json", "model.ply", "ct.mha"].map(async name => {
+    const compressed = name === "model.ply" && demo.modelGzip;
+    const bytes = await fetchBuffer(new URL(compressed ? `${name}.gz` : name, base));
+    return new File([compressed ? await decompressGzip(bytes) : bytes], name);
+  }));
+}

@@ -15,7 +15,7 @@ CT断面画像（MPR）と可視光3Dモデルを、ブラウザ上で重ねて�
 
 - [ViewSyncを開く](https://daisuke0315.github.io/UXbrowse/)
 - 初回は「みかん」デモを自動で読み込みます。
-- 画面左上の「みかん」「バナナ」「MESH」「GS」ボタンでデモを切り替えられます。「MESH」は従来の260911の表示名です。「GS」はローカルに配置したBuilder出力のGSとMHAを一緒に開きます。
+- 画面左上の「みかん」「バナナ」「MESH」「GS」ボタンでデモを切り替えられます。「MESH」は従来の260911の表示名です。「GS」は同梱したBuilder出力のGSとMHAを一緒に開きます。
 - デモの注視点距離は300 mmです。
 - 初回表示は3DモデルとCTデータの読み込みに時間がかかる場合があります。
 
@@ -40,7 +40,7 @@ CT断面画像（MPR）と可視光3Dモデルを、ブラウザ上で重ねて�
 - Shift＋ドラッグ：画面に沿って平行移動
 - ホイール／トラックパッド：ズーム
 - 鍵アイコン：現在の重畳状態を固定・解除
-- `みかん`／`バナナ`／`MESH`／`GS`：デモデータを切り替え（GSはローカル用）
+- `みかん`／`バナナ`／`MESH`／`GS`：デモデータを切り替え
 - `For Specialist`：詳細設定を表示
 - `For Specialist` → `データ読込`：手元のCT・モデルを選択
 - 3DGSは `データ読込` → `3DGSモデル` から選択します。BuilderのCT拘束出力 `gaussian/splat.ply` はLPS/mmのまま読み込み、既存の位置・回転・スケール・不透明度設定とMPR連動を使用できます。写真のみの任意座標モデルはCTとの整合が別途必要です。
@@ -51,7 +51,7 @@ CT断面画像（MPR）と可視光3Dモデルを、ブラウザ上で重ねて�
 
 ## ローカル起動
 
-GSボタンは `data/gs/` の `viewsync-bundle.json`・`model.ply`・`ct.mha` を読み込みます。登録元はBuilderの `ViewSync-20261114-224725-5ff19ab3-9bbdb906` 出力です。CTのaffineをmanifestと検証し、座標の手動補正をリセットしてDICOM LPS/mmのまま表示します。元データと従来のMESHのファイル配置は変更しません。ローカルGS一式はGit対象外です。デモボタンはファイル選択を使わないため、ブラウザのフォルダ「アップロード」確認は出ません。手動フォルダ選択時の確認はブラウザ標準で、選択データはブラウザ内で処理し外部へ送信しません。
+GSボタンは `data/gs/` の `viewsync-bundle.json`・`model.ply.gz`・`ct.mha` を読み込みます。登録元はBuilderの `ViewSync-20261114-224725-5ff19ab3-9bbdb906` 出力です。GSはgzipをブラウザ内で展開し、元の `model.ply` として既存のBuilder一式読込へ渡します。画質・座標・manifest内の元PLYハッシュは変わりません。CTのaffineをmanifestと検証し、座標の手動補正をリセットしてDICOM LPS/mmのまま表示します。GS圧縮データ・MHA・manifest・QC・READMEはGit対象で、元の大きい `data/gs/model.ply` のみGit対象外です。GitHub Pagesにも同じファイルを配信します。元データと従来のMESHのファイル配置は変更しません。デモボタンはファイル選択を使わないため、ブラウザのフォルダ「アップロード」確認は出ません。手動フォルダ選択時の確認はブラウザ標準で、選択データはブラウザ内で処理し外部へ送信しません。
 
 MacARのPythonライブ処理は[MacARの説明](MacAR/README.md)を参照してください。コードは`MacAR/`、ローカル画像・特徴地図・モデル・ログはGit対象外の`data/MacAR/`に分離しています。[データ配置](MacAR/docs/data-layout.md)。以下は独立したブラウザビューアの起動方法です。
 
@@ -126,7 +126,7 @@ tools/start_dicom_viewer.command /path/to/dicom-folder
 ## テスト
 
 - `http://localhost:5173/tests.html` を開くと、座標変換・補間・MHA読込などの単体テストを実行できます。
-- 単体テストは52件です（Builder一式の検証・MESH/GSの登録設定と重畳反転の既定値を含む）。
+- 単体テストは55件です（Builder一式の検証・MESH/GSの登録設定・gzip配信・重畳反転の既定値を含む）。
 - `http://localhost:5173/gaussian-tests.html` は合成GS/CTによる実GPU試験32件、`gaussian-tests.html?normal-depth=1` は通常深度での同じ32件を実行します。PLY・SPLATの実復号、座標保持、MPR前後合成・透明背景・半透明・固定前側・距離フェード、CT中心への注視、モデル切替・再読込・遅延ロードの競合、初回とGS切替後のMPR上下方向・プレビューを確認します。
 - Builder由来の実PLY（5,165 splatsおよび249,706 splats・約59MB）のUI読込・描画・回転・ズームを確認しました。SPZ実ファイル、継続描画FPS・長時間負荷、Safari実機、実CTとGSの物理的な一致精度は未検証です。
 

@@ -27,6 +27,13 @@ data/260911/*
 !data/260911/260108-3.glb
 !data/260911/volume_preprocessed.model-bounds.mha.gz
 !data/260911/volume_preprocessed.model-bounds.mha
+!data/gs/
+data/gs/*
+!data/gs/model.ply.gz
+!data/gs/ct.mha
+!data/gs/viewsync-bundle.json
+!data/gs/model-info.json
+!data/gs/README.txt
 
 # Runtime and editor artifacts.
 MacAR/output_runtime_logs/
@@ -208,7 +215,6 @@ coverage/
 過去の開発/UnityPhotGra-main/ProjectSettings/UnityConnectSettings.asset
 過去の開発/UnityPhotGra-main/ProjectSettings/XRSettings.asset
 .venv/
-/data/gs/
 .streamlit/*.log
 .streamlit/*.pid
 tools/.dicom_viewer_venv/

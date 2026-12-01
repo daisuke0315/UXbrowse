@@ -1,5 +1,5 @@
 import {resolveBuilderBundle,validateBundleVolume} from "./ViewSyncBundle.js";
-import { DEMO_DATASETS } from "./DemoDatasets.js";
+import { DEMO_DATASETS, fetchDemoBundleFiles } from "./DemoDatasets.js?v=gs-gzip-20261201";
 import { DicomLoader } from "./DicomLoader.js";
 import { MhaLoader } from "./MhaLoader.js";
 import { VolumeBuilder } from "./VolumeBuilder.js";
@@ -809,9 +809,7 @@ async function loadBundledDemo(demo, { startup = false } = {}) {
     setMprDistanceValue(demo.mprDistance);
     if (demo.bundleUrl) {
       updateStartupLoading(demo, "ct", "GSとCTの一式を読み込んでいます...");
-      const base = new URL(".", new URL(demo.bundleUrl, window.location.href));
-      const names = ["viewsync-bundle.json", "model.ply", "ct.mha"];
-      const files = await Promise.all(names.map(async (name) => new File([await fetchArrayBuffer(new URL(name, base))], name)));
+      const files = await fetchDemoBundleFiles(demo, window.location.href, fetchArrayBuffer, decompressGzipArrayBuffer);
       if (token !== state.startupDemoToken) return;
       const bundle = await resolveBuilderBundle(files);
       await loadBuilderBundle(bundle, () => token === state.startupDemoToken);

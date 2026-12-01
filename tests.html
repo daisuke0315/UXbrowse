@@ -25,7 +25,7 @@
       import { validateGaussianPly } from "./src/three/GaussianModel.js";
 
       import {resolveBuilderBundle,validateBundleVolume} from "./src/ViewSyncBundle.js";
-      import { DEMO_DATASETS } from "./src/DemoDatasets.js";
+      import { DEMO_DATASETS, fetchDemoBundleFiles } from "./src/DemoDatasets.js?v=gs-gzip-20261201";
       import { DEFAULT_MPR_UV_FLIP } from "./src/config/viewerConfig.js?v=no-alignment-flips-1";
       const lines = [];
       function assert(name, condition, details = "") {
@@ -38,6 +38,13 @@
 
       assert("DEMO MESH retains existing mesh data", DEMO_DATASETS["260911"].name === "MESH" && DEMO_DATASETS["260911"].glbUrl === "./data/260911/260108-3.glb?v=1");
       assert("DEMO GS opens a paired Builder bundle", DEMO_DATASETS.gs.name === "GS" && DEMO_DATASETS.gs.bundleUrl === "./data/gs/viewsync-bundle.json");
+      const demoRequests=[];
+      const demoFiles=await fetchDemoBundleFiles(DEMO_DATASETS.gs,"https://example.test/viewer/",async url=>{demoRequests.push(String(url));return new TextEncoder().encode(url.pathname.endsWith('.gz')?'compressed':'plain').buffer;},async bytes=>{
+        assert("DEMO only model is gzip decoded",new TextDecoder().decode(bytes)==='compressed');
+        return new TextEncoder().encode('original model').buffer;
+      });
+      assert("DEMO compressed model restores original file name and bytes",demoFiles[1].name==='model.ply' && await demoFiles[1].text()==='original model');
+      assert("DEMO bundle fetches deployed gzip and CT",demoRequests.includes('https://example.test/viewer/data/gs/model.ply.gz') && demoRequests.includes('https://example.test/viewer/data/gs/ct.mha') && await demoFiles[2].text()==='plain');
       assert("MPR defaults to both UV flips OFF", DEFAULT_MPR_UV_FLIP.join() === "1,1");
       const manualFlip = [...DEFAULT_MPR_UV_FLIP]; manualFlip[1] = -1;
       assert("MPR manual flip does not change reset defaults", DEFAULT_MPR_UV_FLIP.join() === "1,1" && manualFlip[1] === -1);
